@@ -9,8 +9,8 @@
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
-<script src="config.js?v=5924942529"></script>
-<script src="firebase_backend.js?v=5924942529"></script>
+<script src="config.js?v=5950442529"></script>
+<script src="firebase_backend.js?v=5950442529"></script>
 <title>GGST キャラ帳</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;700;800&family=Noto+Sans+JP:wght@400;500;700&family=JetBrains+Mono:wght@400;600&display=swap">
@@ -448,6 +448,9 @@ function iconEl(k, cls){
 }
 
 let frames = null;                 // frames.json の中身
+// ゲームから削除されたのに Dustloop にまだ残っている技（ワイルドアサルト）は表示しない
+const REMOVED_MOVES = new Set(["Wild Assault"]);
+function dropRemoved(d){ if (d && d.chars) for (const k in d.chars) d.chars[k] = (d.chars[k] || []).filter(m => !REMOVED_MOVES.has(m[1])); return d; }
 let refs = null;                   // setups.json（Dustloop の攻略ページを日本語でまとめた参考セットアップ）
 const notes = {};                  // key -> doc
 let cur = null, tab = "memo", ftype = "all", fq = "", sfilter = "all", editing = null;
@@ -1005,7 +1008,7 @@ function proseFrag(text){
 const COMMON_WORDS = [
   ["66","前ダッシュ"],["44","バックステップ"],["前ジャンプ",""],["垂直ジャンプ",""],["バックジャンプ",""],["ハイジャンプ",""],["二段ジャンプ",""],["空中ダッシュ",""],
   ["投げ",""],["空投げ",""],["遅らせ投げ",""],["シミー",""],["重ね",""],["詐欺重ね",""],["起き攻め",""],["暴れ",""],["様子見",""],["ガード",""],["直ガ","直前ガード"],["FD","フォルトレスディフェンス"],
-  ["ブリッツ","ブリッツシールド"],["サイク","サイクバースト"],["金バ","金サイク"],["赤RC","ロマンキャンセル"],["青RC",""],["紫RC",""],["黄RC",""],["WS","ワイルドアサルト"],["DA","デッドアングルアタック"],
+  ["ブリッツ","ブリッツシールド"],["サイク","サイクバースト"],["金バ","金サイク"],["赤RC","ロマンキャンセル"],["青RC",""],["紫RC",""],["黄RC",""],["DA","デッドアングルアタック"],
   ["カウンター",""],["CH","カウンターヒット"],["画面端",""],["壁割り",""],["壁貼り付き",""],["確反","確定反撃"],["ディレイ",""],["キャンセル",""],["ジャンプキャンセル","JC"],["ダウン",""],["受け身",""],
   ["→",""],["＞",""],["〜",""]
 ];
@@ -1558,7 +1561,7 @@ async function fetchLiveFrames(){
 function refreshFrames(){
   liveState = "loading"; if (tab==="frames") renderPane();
   fetchLiveFrames().then(d => {
-    frames = d; liveState = "live";
+    frames = dropRemoved(d); liveState = "live";
     try { localStorage.setItem("ggst-frames-live", JSON.stringify(d)); } catch(e){}
     // 入力中（技メモ・検索）なら書き換えない。次にタブやキャラを切り替えたときに新しいデータで表示される
     const a = document.activeElement, typing = a && $("#pane").contains(a) && /INPUT|TEXTAREA/.test(a.tagName);
@@ -1567,9 +1570,9 @@ function refreshFrames(){
 }
 loadData("frames-data","frames.json").then(d=>{
   try { const c = JSON.parse(localStorage.getItem("ggst-frames-live")||"null"); if (c && c.chars) d = c; } catch(e){}
-  frames = d; renderPane();
+  frames = dropRemoved(d); renderPane();
 }).catch(()=>{
-  try { const c = JSON.parse(localStorage.getItem("ggst-frames-live")||"null"); if (c && c.chars) { frames = c; renderPane(); return; } } catch(e){}
+  try { const c = JSON.parse(localStorage.getItem("ggst-frames-live")||"null"); if (c && c.chars) { frames = dropRemoved(c); renderPane(); return; } } catch(e){}
   frames = {chars:{}, fetched:"—", error:true}; renderPane();
 }).finally(refreshFrames);
 loadData("setups-data","setups.json").then(d=>{ refs = d; if (tab==="setups" && !editing) renderPane(); })
