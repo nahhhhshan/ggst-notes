@@ -1,14 +1,14 @@
 /* GitHub Pages 版の保存先（Firebase）。ggst_notes.html は Claude のページの保存の仕組み（window.claude.use("user"/"db")）を
  * 使って書かれているので、同じ形の窓口を Firebase で作って差し込む。ページ本体のコードはほぼそのまま動く。
  *
- * Firebase は収支帳・船一覧と同じプロジェクト（auec-ledger）。GGST のデータは全部 apps/ggst/ の下に置く:
+ * Firebase は GGST 専用のプロジェクト ggst-memo（設定は config.js）。データは全部 apps/ggst/ の下に置く:
  *   apps/ggst/shared/<キャラ>（/setups, /history） … みんなのメモ（読むのはサインインした人、書くのは持ち主と編集者）
  *   apps/ggst/mains/<uid>    … 使用キャラ（本人だけ書ける）
  *   apps/ggst/profiles/<uid> … 表示名とアイコン（本人だけ書ける。ほかの人の一覧に出すため）
  *   apps/ggst/meta/owner     … 持ち主の uid（最初に「持ち主として登録」した人。あとから変えられない）
  *   apps/ggst/editors/<uid>  … 編集者（持ち主が作った招待リンクから本人が登録する）
  *   apps/ggst/invites/<code> … 招待リンク（持ち主だけが作る・消す。7日で無効）
- * サインインは Google。サインインしていない人は匿名で入り、見るだけ。決まりは firestore_ggst.rules。 */
+ * サインインは Google。サインインしていない人は匿名で入り、見るだけ。決まりは firestore.rules。 */
 (function(){
   const ROOT = "apps/ggst/";
   const cfg = window.FIREBASE_CONFIG || {};
