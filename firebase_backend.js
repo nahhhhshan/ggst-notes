@@ -105,6 +105,7 @@
     id: async () => isGoogle ? me.uid : null,
     get canShareMains(){ return isGoogle; },   // 編集者でなくても、サインインしていれば自分の使用キャラは保存できる（firestore.rules の mains）
     can: async () => isGoogle && (editor || owner === me.uid),
+    get isOwner(){ return isGoogle && owner === me.uid; },
     me: async () => ({name: me.displayName || "", avatarUrl: me.photoURL || ""}),
     profiles: async ids => {
       const out = {};
@@ -113,6 +114,7 @@
     },
   };
   const dbApi = {
+    mergeSet: true,   // set(…, {merge:true}) で入れ子の中身を混ぜられる
     collection: p => fs.collection(ROOT + p),
     doc: p => fs.doc(ROOT + p),
   };

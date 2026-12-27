@@ -9,8 +9,8 @@
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
-<script src="config.js?v=3870297029"></script>
-<script src="firebase_backend.js?v=3870297029"></script>
+<script src="config.js?v=3877417666"></script>
+<script src="firebase_backend.js?v=3877417666"></script>
 <title>GGST キャラ帳</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;700;800&family=Noto+Sans+JP:wght@400;500;700&family=JetBrains+Mono:wght@400;600&display=swap">
@@ -128,6 +128,12 @@ button,input,textarea,select{font:inherit;color:inherit}
 .memoview{min-height:52vh;border:1px solid var(--line);background:var(--panel2);border-radius:4px;padding:12px 14px;line-height:1.95;white-space:pre-wrap;overflow-wrap:anywhere;cursor:text}
 .memoview:hover{border-color:var(--muted)}
 .memoview .ph{color:var(--muted)}
+/* 俺メモ・やよメモを左右に並べる（狭い画面では上下）。ほかの人のメモは灰色 */
+.memos{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:14px;align-items:start}
+.memocol{min-width:0}
+.memottl{margin:0 0 6px;font-size:14px;font-weight:700}
+.memottl.other,.memoview.other,.memoview.other *{color:var(--muted)!important}
+@media (max-width:900px){.memos .memoview,.memos .memo{min-height:26vh}}
 a.mlink,.refhead a,.credit a{color:var(--link);text-decoration:underline;text-underline-offset:2px;overflow-wrap:anywhere}
 a.mlink:hover,.refhead a:hover,.credit a:hover{text-decoration-thickness:2px}
 .cmd.inl{display:inline;white-space:pre-wrap;font-size:.95em}
@@ -232,6 +238,7 @@ b[data-mv]{cursor:help}
   .roster,.side .search{display:none}
   .mobile-pick{display:block;width:100%;padding:8px;border:1px solid var(--line);background:var(--panel);border-radius:4px}
   .head h1{font-size:28px}
+  .head .acts{flex-basis:100%}
   .form{grid-template-columns:minmax(0,1fr)}
   .memo{min-height:45vh}
 }
@@ -321,6 +328,7 @@ const SITU = ["起き攻め","画面端","中央","コンボ締め","固め","�
 
 const $ = s => document.querySelector(s);
 const keyOf = en => en.replace(/[^A-Za-z0-9.\-]/g,"_");
+const YAYO_KEY = "@yayo";   // やよメモを置く moveNotes の中のキー（技のキーは「コマンド|技名」なので重ならない）
 const blank = () => ({memo:"", setups:[], moveNotes:{}, starred:false, updated:0});
 let ICONS = {}; try { ICONS = JSON.parse(document.getElementById("icons-data").textContent); } catch(e){}
 // ---- コマンドの色分け ----
@@ -461,7 +469,7 @@ function saveUi(){ try{ localStorage.setItem("ggst-ui", JSON.stringify({cur,tab}
 
 // ---- 保存 ----
 // claude.ai で開いたとき（クラウド）:
-//   ・自由メモ・技ごとのメモ … shared/<キャラ>            みんなで1つ
+//   ・俺メモ・やよメモ・技ごとのメモ … shared/<キャラ>            みんなで1つ
 //   ・セットアップ           … shared/<キャラ>/setups/<id> みんなで1つ（1件ずつ別の文書なので同時に編集しても消し合わない）
 //   ・使用キャラ(★)          … data/users/<自分>/prefs    人ごと
 //   書き込めない人（閲覧のみの共有など）は見るだけ。★はその人のブラウザに保存。
@@ -593,6 +601,13 @@ function setReadOnly(msg){
 // ---- 書き込み（画面から呼ぶ）----
 const store = {
   memo(k, text){ const n = N(k), b = memoBase[k]; if (!b || (b.logged && !memoSessionOpen(k))) memoBase[k] = {text: n.memo || "", logged: false}; n.memo = text; n.updated = Date.now(); n.by = uid; queue(k, {memo: text}); },
+  memoYayo(k, text){
+    const n = N(k), bk = k + "|y", b = memoBase[bk], l = histLast[k + "|memo|y"];
+    if (!b || (b.logged && !(l && Date.now() - l.at < HIST_JOIN))) memoBase[bk] = {text: memoText(n, "yayo"), logged: false};
+    if (text) n.moveNotes[YAYO_KEY] = text; else delete n.moveNotes[YAYO_KEY];
+    n.updated = Date.now(); n.by = uid;
+    queue(k, {moveNotes: {[encK(YAYO_KEY)]: text}});
+  },
   moveNote(k, nk, v){
     const n = N(k), bk = k + "|" + encK(nk), b = moveBase[bk];
     if (!b || (b.logged && !(histLast[k + "|move|" + encK(nk)] && Date.now() - histLast[k + "|move|" + encK(nk)].at < HIST_JOIN))) moveBase[bk] = {text: n.moveNotes[nk] || "", logged: false};
@@ -664,7 +679,8 @@ async function flushShared(k){
   inflight.add(k);
   try {
     const ref = sharedCol.doc(k);
-    if (sharedExists.has(k)) await ref.update(p);
+    // Firestore の update は moveNotes を丸ごと置き換えて、ほかの技メモを消してしまう。中身を混ぜる set(merge) を使う
+    if (sharedExists.has(k)) await (dbApi && dbApi.mergeSet ? ref.set(p, {merge: true}) : ref.update(p));
     else {
       const n = N(k);
       await ref.set(mergeInto({memo: n.memo || "", moveNotes: encMN(n.moveNotes), nSetups: (n.setups||[]).length}, p));
@@ -674,11 +690,16 @@ async function flushShared(k){
     if (typeof p.memo === "string") {
       const b = memoBase[k] || (memoBase[k] = {text: p.memo, logged: false});
       const d = diffCount(b.text, p.memo);
-      logHist(k, "memo", "自由メモを編集（+" + d.add + " / −" + d.del + " 文字）", "m", {before: b.text, after: p.memo});
+      logHist(k, "memo", "俺メモを編集（+" + d.add + " / −" + d.del + " 文字）", "m", {before: b.text, after: p.memo});
       b.logged = true;
     }
     if (p.moveNotes) for (const ek in p.moveNotes) {
       const nk = decK(ek), v = p.moveNotes[ek];
+      if (nk === YAYO_KEY) {
+        const yb = memoBase[k + "|y"] || (memoBase[k + "|y"] = {text: v, logged: false}), d = diffCount(yb.text, v);
+        logHist(k, "memo", "やよメモを編集（+" + d.add + " / −" + d.del + " 文字）", "y", {before: yb.text, after: v});
+        yb.logged = true; continue;
+      }
       const mb = moveBase[k + "|" + ek] || {text: "", logged: false};
       logHist(k, "move", v ? "技メモ " + moveLabel(nk) + "：「" + clip(v, 40) + "」" : "技メモ " + moveLabel(nk) + " を消去", ek, {move: nk, before: mb.text, after: v || ""});
       mb.logged = true;
@@ -862,7 +883,7 @@ function renderRoster(){
   }
   m.value = cur;
 }
-function pick(k){ cur = k; editing = null; memoEditing = false; fq = ""; staleView = false; saveUi(); subSetups(k); if (tab === "history") subHist(k); renderRoster(); renderHead(); renderPane(); }
+function pick(k){ cur = k; editing = null; memoEd.ore = memoEd.yayo = false; fq = ""; staleView = false; saveUi(); subSetups(k); if (tab === "history") subHist(k); renderRoster(); renderHead(); renderPane(); }
 
 function renderHead(){
   markSeen(cur);
@@ -973,7 +994,7 @@ function renderHistory(p){
   if (!histRows) { p.innerHTML = '<div class="empty">読み込み中です…</div>'; return; }
   if (!histRows.length) { p.innerHTML = '<div class="empty">このキャラはまだ誰も編集していません。<br>これからの編集（自由メモ・技メモ・セットアップ）が記録されます。</div>'; return; }
   const note = document.createElement("p"); note.className = "hint"; note.style.margin = "0 0 10px";
-  note.textContent = "新しい順に最大100件。自由メモは10分以内の続けての編集を1件にまとめています。";
+  note.textContent = "新しい順に最大100件。メモは10分以内の続けての編集を1件にまとめています。";
   const ul = document.createElement("ol"); ul.className = "hist";
   for (const r of histRows) {
     const li = document.createElement("li");
@@ -994,7 +1015,7 @@ function renderHistory(p){
 }
 
 // 自由メモ: ふだんはコマンドを色分けした表示。クリックで入力欄に切り替え、離れると表示に戻る
-let memoEditing = false;
+const memoEd = {ore: false, yayo: false};   // 入力欄を開いているメモ
 function proseFrag(text){
   // 日本語の文章の中の半角の並び（5P、S>HS>、j.D など）だけをコマンドとして色分けする
   const frag = document.createDocumentFragment();
@@ -1200,34 +1221,53 @@ function assistBar(getEl){
   return wrap;
 }
 
+// 俺メモ（shared/<キャラ> の memo）と やよメモ（moveNotes の中の "@yayo"。ルールを変えずに置け、書き出し・読み込み・控えにもそのまま入る）
+const MEMO_SLOTS = [["ore", "俺メモ"], ["yayo", "やよメモ"]];
+const memoText = (n, slot) => (slot === "ore" ? n.memo : n.moveNotes[YAYO_KEY]) || "";
+// 自分のメモはどちらか。持ち主は俺メモ、ほかの編集者はやよメモ。見るだけの人・一人用では区別しない（null）
+function mySlot(){ return mode !== "cloud" || readOnly || !userApi || userApi.isOwner === undefined ? null : userApi.isOwner ? "ore" : "yayo"; }
 function renderMemo(p){
-  const n = N(), text = n.memo || "";
-  const h = document.createElement("p"); h.className="hint";
+  const n = N(), wrap = document.createElement("div"); wrap.className = "memos";
+  for (const [slot, name] of MEMO_SLOTS) { const col = document.createElement("section"); col.className = "memocol"; wrap.append(col); renderMemoCol(col, cur, slot, name); }
+  const h = document.createElement("p"); h.className = "hint";
   const u = n.updated, who = mode === "cloud" ? whoName(n.by) : "";
-  const when = u ? " 最終更新 " + new Date(u).toLocaleString("ja-JP",{dateStyle:"medium",timeStyle:"short"}) + (who ? "（" + who + "）" : "") : "";
-  const showView = readOnly || (!memoEditing && text.trim());
-  if (showView) {
-    const v = document.createElement("div"); v.className = "memoview"; v.id = "memoview-" + cur;
+  h.textContent = (readOnly ? "見るだけです。" : "クリックすると編集できます。入力すると自動で保存し、欄の外をクリックすると表示に戻ります。" + (mySlot() ? "ほかの人のメモは灰色です。" : ""))
+    + (u ? " 最終更新 " + new Date(u).toLocaleString("ja-JP",{dateStyle:"medium",timeStyle:"short"}) + (who ? "（" + who + "）" : "") : "");
+  p.append(wrap, h);
+}
+function renderMemoCol(col, k, slot, name){
+  const text = memoText(N(k), slot), mine = mySlot(), other = !!mine && mine !== slot;
+  col.textContent = "";
+  const t = document.createElement("h3"); t.className = "memottl" + (other ? " other" : ""); t.textContent = name; col.append(t);
+  if (readOnly || !memoEd[slot]) {
+    const v = document.createElement("div"); v.className = "memoview" + (other ? " other" : ""); v.id = "memoview-" + slot + "-" + k;
     if (text.trim()) v.append(proseFrag(text));
-    else { const e = document.createElement("span"); e.className = "ph"; e.textContent = "まだ誰も書いていません。"; v.append(e); }
+    else { const e = document.createElement("span"); e.className = "ph"; e.textContent = readOnly || other ? "まだ何も書いていません。" : "ここをクリックして書けます。"; v.append(e); }
     if (!readOnly) {
-      v.tabIndex = 0; v.setAttribute("role", "button"); v.setAttribute("aria-label", "自由メモを編集する");
-      const go = () => { memoEditing = true; renderPane(); };
-      v.onclick = go; v.onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); go(); } };
+      v.tabIndex = 0; v.setAttribute("role", "button"); v.setAttribute("aria-label", name + "を編集する");
+      const go = () => { memoEd[slot] = true; renderMemoCol(col, k, slot, name); };
+      v.onclick = e => { if (!(e.target.closest && e.target.closest("a"))) go(); };
+      v.onkeydown = e => { if (e.key === "Enter" && e.target === v) { e.preventDefault(); go(); } };
     }
-    h.textContent = (readOnly ? "見るだけです。" : "クリックすると編集できます。") + when;
-    p.append(v, h);
+    col.append(v);
     return;
   }
-  const ta = document.createElement("textarea"); ta.className = "memo"; ta.id = "memo-"+cur;
-  ta.placeholder = "このキャラについて自由に書けます。\n\n例）\n・立ちKはガードさせて-9なので、2Pで割り込める\n・画面端の起き攻めはダッシュ2K→投げの二択が多い\n・ゲージ50%で覚醒必殺技に注意";
+  const ta = document.createElement("textarea"); ta.className = "memo"; ta.id = "memo-" + slot + "-" + k; ta.setAttribute("aria-label", name);
+  ta.placeholder = "例）\n・立ちKはガードさせて-9なので、2Pで割り込める\n・画面端の起き攻めはダッシュ2K→投げの二択が多い\n・ゲージ50%で覚醒必殺技に注意";
   ta.value = text;
-  ta.oninput = () => store.memo(cur, ta.value);
-  ta.onblur = () => setTimeout(() => { if (document.activeElement !== ta) { memoEditing = false; staleView = false; renderPane(); } }, 0);
-  h.textContent = (mode === "cloud" ? "みんなで共有しているメモです。入力すると自動で保存し、欄の外をクリックすると色分け表示に戻ります。" : "入力すると自動で保存し、欄の外をクリックすると色分け表示に戻ります。") + when;
+  ta.oninput = () => slot === "ore" ? store.memo(k, ta.value) : store.memoYayo(k, ta.value);
+  ta.onblur = () => setTimeout(() => {
+    if (document.activeElement === ta || !ta.isConnected) return;
+    memoEd[slot] = false;
+    // すぐ描き直すと、もう片方のメモを押した途中で位置がずれて押せなくなるので、少し待つ
+    setTimeout(() => {
+      if (!col.isConnected || memoEd[slot]) return;
+      if (staleView && !paneTyping()) { staleView = false; renderPane(); } else renderMemoCol(col, k, slot, name);
+    }, 200);
+  }, 0);
   attachAssist(ta);
-  p.append(assistBar(() => ta), ta, h);
-  if (memoEditing) setTimeout(() => { ta.focus(); const L = ta.value.length; try { ta.setSelectionRange(L, L); } catch(e){} }, 0);
+  col.append(assistBar(() => ta), ta);
+  setTimeout(() => { ta.focus(); const L = ta.value.length; try { ta.setSelectionRange(L, L); } catch(e){} }, 0);
 }
 
 function obClass(s){
