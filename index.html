@@ -9,8 +9,8 @@
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
-<script src="config.js?v=5976115672"></script>
-<script src="firebase_backend.js?v=5976115672"></script>
+<script src="config.js?v=3870297029"></script>
+<script src="firebase_backend.js?v=3870297029"></script>
 <title>GGST キャラ帳</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;700;800&family=Noto+Sans+JP:wght@400;500;700&family=JetBrains+Mono:wght@400;600&display=swap">
@@ -475,6 +475,7 @@ const pend = {}, timers = {}, inflight = new Set();
 const names = {};                  // id -> 表示名
 // 使用キャラ: mains/<その人のid> {chars:[キー...]}。みんなが読めて、書けるのは本人だけ
 let mainsCol = null, myMainsRef = null, gotMains = false;
+let shareMains = false;             // メモは見るだけの人でも、使用キャラはみんなに見せられるか（Firebase 版でサインインしている人）
 const mains = {};                  // id -> [キー]
 const profs = {};                  // id -> {name, avatarUrl}（表示のたびに使う。保存はしない）
 async function resolveProfiles(ids){
@@ -585,7 +586,7 @@ function setReadOnly(msg){
   readOnly = true;
   for (const k in pend) delete pend[k];
   loadLocalStars();
-  setStatus(msg || "見るだけです。メモを書き込めるのは編集者だけです（★はこのブラウザに保存）");
+  setStatus(msg || (shareMains ? "メモは見るだけです。使用キャラは登録でき、みんなに見えます" : "見るだけです。メモを書き込めるのは編集者だけです（★はこのブラウザに保存）"));
   editing = null; renderRoster(); renderPane();
 }
 
@@ -601,7 +602,7 @@ const store = {
   star(k, on){
     if (on) myStars.add(k); else myStars.delete(k);
     if (mode === "local") return saveLocalSoon();
-    if (readOnly || !myMainsRef) return saveLocalStars();
+    if ((readOnly && !shareMains) || !myMainsRef) return saveLocalStars();
     const chars = [...myStars]; mains[uid] = chars;
     myMainsRef.set({chars, updated: Date.now()}).catch(e => { if (isDenied(e)) saveLocalStars(); });
   },
@@ -763,6 +764,8 @@ async function initStore(){
     for (const k in notes) delete notes[k];
     sharedCol = db.collection("shared");
     let canWrite = null; try { canWrite = user && user.can ? await user.can("data.write") : null; } catch(e){}
+    shareMains = !!(uid && user && user.canShareMains);
+    if (shareMains) myMainsRef = db.doc("mains/" + uid);
     if (canWrite === false || !uid) setReadOnly(uid ? null : "サインインしていないため見るだけです");
     else { prefsRef = db.doc("data/users/" + uid + "/prefs"); myMainsRef = db.doc("mains/" + uid); }
     if (uid) { try { const me = await user.me(); profs[uid] = {name: me.name || "", avatarUrl: me.avatarUrl || ""}; } catch(e){} }
@@ -799,15 +802,20 @@ async function initStore(){
     let mainsMoved = false;
     const tryMainsMove = () => {
       // 以前の版で data/users/<自分>/prefs に入れていた★を mains/<自分> へ移す（1回だけ）
-      if (mainsMoved || !gotMains || !gotPrefs || !myMainsRef || readOnly) return;
+      if (mainsMoved || !gotMains || !gotPrefs || !myMainsRef || (readOnly && !shareMains)) return;
       mainsMoved = true;
+      // サインインする前などにこのブラウザだけに付けていた使用キャラを、まだ登録がなければみんなに見える側へ移す
+      if (shareMains && !mains[uid]) {
+        for (const key of ["ggst-stars:" + uid, "ggst-stars:anon"]) try { (JSON.parse(localStorage.getItem(key) || "[]")).forEach(k => myStars.add(k)); } catch(e){}
+        if (myStars.size) { store.star([...myStars][0], true); renderRoster(); renderHead(); return; }
+      }
       if (!mains[uid] && prefs.starred.length) { prefs.starred.forEach(k => myStars.add(k)); store.star(prefs.starred[0], true); }
     };
     mainsCol = db.collection("mains");
     mainsCol.onSnapshot(snap => {
       for (const id in mains) delete mains[id];
       for (const d of snap.docs) { const c = (d.data() || {}).chars; mains[d.id] = Array.isArray(c) ? c.filter(x => typeof x === "string") : []; }
-      if (!readOnly && uid && mains[uid]) { myStars.clear(); mains[uid].forEach(k => myStars.add(k)); }
+      if ((!readOnly || shareMains) && uid && mains[uid]) { myStars.clear(); mains[uid].forEach(k => myStars.add(k)); }
       if (!snap.metadata.fromCache) { gotMains = true; tryMainsMove(); }
       resolveProfiles(Object.keys(mains)).then(() => { renderRoster(); renderHead(); });
       renderRoster(); renderHead();
@@ -875,6 +883,10 @@ function renderHead(){
       u.append(avatarEl(id, "av"));
       const nm = document.createElement("span"); nm.textContent = id === uid ? "自分" : ((profs[id] && profs[id].name) || "ほかの人"); u.append(nm);
       box.append(u);
+    }
+    if (st && readOnly && !shareMains) {
+      const w = document.createElement("span"); w.className = "ulab"; w.style.color = "var(--warn)";
+      w.textContent = uid ? "（自分にだけ見えています）" : "（自分にだけ見えています。サインインするとみんなにも見えます）"; box.append(w);
     }
     box.hidden = false;
   } else box.hidden = true;

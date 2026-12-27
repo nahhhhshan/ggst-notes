@@ -35,7 +35,7 @@
     if (!auth) h = '<span class="am">保存先（Firebase）につながりません</span>';
     else if (!isGoogle) {
       h = (inviteCode ? '<span class="am"><b>編集者として招待されています。</b>Google でサインインすると登録されます。</span>'
-                      : '<span class="am">見るだけです。書き込むには Google でサインインしてください。</span>')
+                      : '<span class="am">メモは見るだけです。Google でサインインすると、使用キャラをみんなに見せられます。</span>')
         + '<button type="button" class="btn" data-a="in">Google でサインイン</button>';
     } else {
       const role = owner === me.uid ? "持ち主" : editor ? "編集者" : "見るだけ";
@@ -44,7 +44,7 @@
         + '<button type="button" class="btn" data-a="out">サインアウト</button>';
       if (!owner) h += '<button type="button" class="btn" data-a="claim">このページの持ち主として登録</button>';
       if (owner === me.uid) h += '<button type="button" class="btn" data-a="members">編集者の招待・管理</button>';
-      if (owner && owner !== me.uid && !editor) h += '<span class="am sub">編集するには、持ち主から招待リンクをもらってください。</span>';
+      if (owner && owner !== me.uid && !editor) h += '<span class="am sub">使用キャラは登録できます。メモを書くには、持ち主から招待リンクをもらってください。</span>';
     }
     if (acctMsg) h += '<span class="am warn">' + esc(acctMsg) + '</span>';
     b.innerHTML = h + '<div id="members" hidden></div>';
@@ -103,6 +103,7 @@
 
   const userApi = {
     id: async () => isGoogle ? me.uid : null,
+    get canShareMains(){ return isGoogle; },   // 編集者でなくても、サインインしていれば自分の使用キャラは保存できる（firestore.rules の mains）
     can: async () => isGoogle && (editor || owner === me.uid),
     me: async () => ({name: me.displayName || "", avatarUrl: me.photoURL || ""}),
     profiles: async ids => {
