@@ -9,8 +9,8 @@
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
-<script src="config.js?v=8923558123"></script>
-<script src="firebase_backend.js?v=8923558123"></script>
+<script src="config.js?v=8927988123"></script>
+<script src="firebase_backend.js?v=8927988123"></script>
 <title>GGST キャラ帳</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;700;800&family=Noto+Sans+JP:wght@400;500;700&family=JetBrains+Mono:wght@400;600&display=swap">
@@ -128,6 +128,14 @@ button,input,textarea,select{font:inherit;color:inherit}
 .memoview{min-height:52vh;border:1px solid var(--line);background:var(--panel2);border-radius:4px;padding:12px 14px;line-height:1.95;white-space:pre-wrap;overflow-wrap:anywhere;cursor:text}
 .memoview:hover{border-color:var(--muted)}
 .memoview .ph{color:var(--muted)}
+.memoview h4,.memoview h5,.memoview h6{margin:16px 0 6px;line-height:1.5;font-weight:700;color:inherit;letter-spacing:0;text-transform:none}
+.memoview h4{font-size:20px;border-bottom:2px solid var(--accent);padding-bottom:3px}
+.memoview h5{font-size:16.5px;border-left:4px solid var(--accent);padding-left:9px}
+.memoview h6{font-size:14.5px;color:var(--muted)}
+.memoview>:first-child{margin-top:0}
+.memoview .li{position:relative;padding-left:1.2em}
+.memoview .li::before{content:"";position:absolute;left:.35em;top:.85em;width:5px;height:5px;border-radius:50%;background:currentColor}
+.memoview hr{border:0;border-top:1px solid var(--line);margin:14px 0}
 .embed{max-width:550px;margin:6px 0;white-space:normal;line-height:1.5;cursor:default}
 .embed iframe{display:block;width:100%;height:320px;border:0;color-scheme:normal}
 .embed.yt{max-width:640px}
@@ -1163,6 +1171,71 @@ function asToken(el){
   return m ? {text: m[0], start: el.selectionStart - m[0].length} : null;
 }
 // 欄に文字を入れる（元に戻す Ctrl+Z が効く方法を先に試す）
+// メモの簡単な Markdown: 行頭の「# 」「## 」「### 」見出し、「- 」箇条書き（字下げで入れ子）、「---」区切り線、**太字**。
+// 「>」はコンボの続きの行に使うので、引用にはしない
+const MD_HEAD = /^([#＃]{1,3})[ 　]+(\S.*)$/, MD_LI = /^([ \t　]*)[-*＊][ 　]+(\S.*)$/, MD_HR = /^[ \t]*(?:-{3,}|\*{3,}|_{3,})[ \t]*$/;
+function mdInline(text){
+  const frag = document.createDocumentFragment();
+  String(text).split(/\*\*([^\n]+?)\*\*/).forEach((t, i) => {
+    if (!t) return;
+    if (i % 2) { const b = document.createElement("strong"); b.append(proseFrag(t)); frag.append(b); } else frag.append(proseFrag(t));
+  });
+  return frag;
+}
+function mdFrag(text){
+  const frag = document.createDocumentFragment(); let buf = [], after = false;
+  const flush = next => {
+    // 見出しなどの前後の空行は、余白が付くので1つ省く
+    if (after && buf.length && !buf[0].trim()) buf.shift();
+    if (next && buf.length && !buf[buf.length - 1].trim()) buf.pop();
+    if (buf.length) { const d = document.createElement("div"); d.append(mdInline(buf.join("\n") + (buf[buf.length - 1] ? "" : "\n"))); frag.append(d); }
+    buf = []; after = next;
+  };
+  for (const line of String(text || "").replace(/\r/g, "").split("\n")) {
+    let m, e = null;
+    if (MD_HR.test(line)) e = document.createElement("hr");
+    else if ((m = line.match(MD_HEAD))) { e = document.createElement("h" + (m[1].length + 3)); e.append(mdInline(m[2])); }
+    else if ((m = line.match(MD_LI))) {
+      e = document.createElement("div"); e.className = "li"; e.append(mdInline(m[2]));
+      e.style.marginLeft = Math.min(4, Math.floor(m[1].replace(/[\t　]/g, "  ").length / 2)) * 1.3 + "em";
+    }
+    if (!e) { buf.push(line); continue; }
+    flush(true); frag.append(e);
+  }
+  flush(false); return frag;
+}
+// 選んでいる行の頭に印（# など）を付ける。もう付いていれば外し、別の印なら付け替える
+function mdLine(el, mark){
+  const v = el.value, a = v.lastIndexOf("\n", el.selectionStart - 1) + 1; let b = v.indexOf("\n", el.selectionEnd); if (b < 0) b = v.length;
+  const re = /^([#＃]{1,3}|[-*＊])[ 　]+/, lines = v.slice(a, b).split("\n"), many = lines.length > 1;
+  const on = lines.every(l => l.startsWith(mark + " ") || (many && !l.trim()));
+  const out = lines.map(l => many && !l.trim() ? l : (on ? "" : mark + " ") + l.replace(re, "")).join("\n");
+  el.focus(); asInsert(el, a, b, out); el.setSelectionRange(many ? a : a + out.length, a + out.length);
+}
+function mdBold(el){
+  const a = el.selectionStart, b = el.selectionEnd, t = el.value.slice(a, b); el.focus();
+  if (t.includes("\n")) { asInsert(el, a, b, t.split("\n").map(l => l.trim() ? "**" + l + "**" : l).join("\n")); return; }
+  const m = t.match(/^\*\*(.+)\*\*$/), out = m ? m[1] : "**" + t + "**";
+  asInsert(el, a, b, out); if (t) el.setSelectionRange(a, a + out.length); else el.setSelectionRange(a + 2, a + 2);
+}
+function mdBar(getEl){
+  const bar = document.createElement("div"); bar.className = "asbar";
+  for (const [label, tip, fn] of [["見出し", "行の頭に「# 」", el => mdLine(el, "#")], ["小見出し", "行の頭に「## 」", el => mdLine(el, "##")],
+      ["箇条書き", "行の頭に「- 」", el => mdLine(el, "-")], ["太字", "選んだ文字を「**」で囲む", mdBold]]) {
+    const b = document.createElement("button"); b.type = "button"; b.className = "chip"; b.textContent = label; b.title = tip;
+    b.addEventListener("mousedown", e => e.preventDefault()); b.onclick = () => { const el = getEl(); if (el) fn(el); }; bar.append(b);
+  }
+  return bar;
+}
+// 箇条書きの行で Enter を押したら次の行にも「- 」を付ける。中身が空の行なら箇条書きを終える
+function mdEnter(e){
+  const el = e.target;
+  if (e.key !== "Enter" || e.shiftKey || e.isComposing || e.defaultPrevented || el.selectionStart !== el.selectionEnd) return;
+  const c = el.selectionStart, a = el.value.lastIndexOf("\n", c - 1) + 1, m = el.value.slice(a, c).match(/^([ \t　]*[-*＊][ 　]+)(.*)$/);
+  if (!m) return;
+  e.preventDefault();
+  if (m[2].trim()) asInsert(el, c, c, "\n" + m[1]); else asInsert(el, a, c, "");
+}
 function asInsert(el, start, end, text){
   el.focus();
   el.setSelectionRange(start, end);
@@ -1297,7 +1370,7 @@ function memoUnchanged(p){
 }
 function memoHint(){
   const n = N(), u = n.updated, who = mode === "cloud" ? whoName(n.by) : "";
-  return (readOnly ? "見るだけです。" : "クリックすると編集できます。入力すると自動で保存し、欄の外をクリックすると表示に戻ります。X のポスト・YouTube・note の URL を貼ると、中身が表示されます。")
+  return (readOnly ? "見るだけです。" : "クリックすると編集できます。入力すると自動で保存し、欄の外をクリックすると表示に戻ります。X のポスト・YouTube・note の URL を貼ると、中身が表示されます。行の頭に「# 」で見出し、「- 」で箇条書き、「**」で囲むと太字になります。")
     + (u ? " 最終更新 " + new Date(u).toLocaleString("ja-JP",{dateStyle:"medium",timeStyle:"short"}) + (who ? "（" + who + "）" : "") : "");
 }
 function renderMemoCol(col, k, slot, name){
@@ -1306,7 +1379,7 @@ function renderMemoCol(col, k, slot, name){
   const t = document.createElement("h3"); t.className = "memottl"; t.textContent = name; col.append(t);
   if (readOnly || !memoEd[slot]) {
     const v = document.createElement("div"); v.className = "memoview"; v.id = "memoview-" + slot + "-" + k;
-    if (text.trim()) v.append(proseFrag(text));
+    if (text.trim()) v.append(mdFrag(text));
     else { const e = document.createElement("span"); e.className = "ph"; e.textContent = readOnly ? "まだ何も書いていません。" : "ここをクリックして書けます。"; v.append(e); }
     if (!readOnly) {
       v.tabIndex = 0; v.setAttribute("role", "button"); v.setAttribute("aria-label", name + "を編集する");
@@ -1330,8 +1403,8 @@ function renderMemoCol(col, k, slot, name){
       if (staleView && !paneTyping()) { staleView = false; renderPane(); } else renderMemoCol(col, k, slot, name);
     }, 200);
   }, 0);
-  attachAssist(ta);
-  col.append(assistBar(() => ta), ta);
+  attachAssist(ta); ta.addEventListener("keydown", mdEnter);
+  col.append(mdBar(() => ta), assistBar(() => ta), ta);
   setTimeout(() => { ta.focus(); const L = ta.value.length; try { ta.setSelectionRange(L, L); } catch(e){} }, 0);
 }
 
