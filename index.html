@@ -9,8 +9,8 @@
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
-<script src="config.js?v=3885328123"></script>
-<script src="firebase_backend.js?v=3885328123"></script>
+<script src="config.js?v=8919008123"></script>
+<script src="firebase_backend.js?v=8919008123"></script>
 <title>GGST キャラ帳</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;700;800&family=Noto+Sans+JP:wght@400;500;700&family=JetBrains+Mono:wght@400;600&display=swap">
@@ -128,6 +128,9 @@ button,input,textarea,select{font:inherit;color:inherit}
 .memoview{min-height:52vh;border:1px solid var(--line);background:var(--panel2);border-radius:4px;padding:12px 14px;line-height:1.95;white-space:pre-wrap;overflow-wrap:anywhere;cursor:text}
 .memoview:hover{border-color:var(--muted)}
 .memoview .ph{color:var(--muted)}
+.tweet{max-width:550px;margin:6px 0;white-space:normal;line-height:1.5;cursor:default}
+.tweet iframe{display:block;width:100%;height:320px;border:0;color-scheme:normal}
+.tweet .mlink{font-size:12px}
 /* 俺メモ・やよメモを左右に並べる（狭い画面では上下） */
 .memos{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:14px;align-items:start}
 .memocol{min-width:0}
@@ -919,7 +922,9 @@ function renderHead(){
 // ---- タブの中身 ----
 function renderPane(){
   renderHead();
-  const p = $("#pane"); p.textContent = "";
+  const p = $("#pane");
+  if (tab === "memo" && memoUnchanged(p)) { const h = p.querySelector(":scope > .hint"); if (h) h.textContent = memoHint(); return; }
+  p.textContent = "";
   if (tab === "memo") renderMemo(p); else if (tab === "frames") renderFrames(p); else if (tab === "history") renderHistory(p); else renderSetups(p);
 }
 
@@ -1016,13 +1021,37 @@ function renderHistory(p){
 
 // 自由メモ: ふだんはコマンドを色分けした表示。クリックで入力欄に切り替え、離れると表示に戻る
 const memoEd = {ore: false, yayo: false};   // 入力欄を開いているメモ
+// X（Twitter）のポスト: URL をポストの埋め込みにする。X のスクリプトはページに入れず、公式の埋め込みページを枠（iframe）で出す。
+// 広告ブロックなどで枠が出ないときのために、下にリンクも置く
+const TWEET_RE = /^https?:\/\/(?:www\.|mobile\.|m\.)?(?:twitter|x|fxtwitter|vxtwitter|fixupx|fixvx)\.com\/(?:i\/web|i|\w{1,20})\/status(?:es)?\/(\d{1,25})(?!\d)/i;
+function tweetEl(url, id){
+  const th = document.documentElement.dataset.theme, dark = th ? th === "dark" : matchMedia("(prefers-color-scheme:dark)").matches;
+  const box = document.createElement("div"); box.className = "tweet";
+  const f = document.createElement("iframe");
+  f.title = "X のポスト"; f.loading = "lazy"; f.allowFullscreen = true; f.setAttribute("scrolling", "no");
+  f.src = "https://platform.twitter.com/embed/Tweet.html?id=" + id + "&lang=ja&dnt=true&theme=" + (dark ? "dark" : "light");
+  const a = document.createElement("a"); a.className = "mlink"; a.href = url; a.target = "_blank"; a.rel = "noopener"; a.textContent = "X で開く ↗";
+  box.append(f, a); return box;
+}
+// 埋め込みの中身の高さが知らされたら、枠の高さを合わせる
+addEventListener("message", e => {
+  if (e.origin !== "https://platform.twitter.com") return;
+  let d = e.data; if (typeof d === "string") { try { d = JSON.parse(d); } catch(x){ return; } }
+  const m = d && d["twttr.embed"], h = m && m.method === "twttr.private.resize" && m.params && m.params[0] && Number(m.params[0].height);
+  if (!(h > 0)) return;
+  for (const f of document.querySelectorAll(".tweet iframe")) if (f.contentWindow === e.source) f.style.height = Math.min(Math.ceil(h), 3000) + "px";
+});
 function proseFrag(text){
   // 日本語の文章の中の半角の並び（5P、S>HS>、j.D など）だけをコマンドとして色分けする
   const frag = document.createDocumentFragment();
-  for (const part of String(text || "").split(new RegExp("(" + JP_PRE_RE + "?[\\u0021-\\u007E]+)"))) {
+  let afterTweet = false;
+  for (let part of String(text || "").split(new RegExp("(" + JP_PRE_RE + "?[\\u0021-\\u007E]+)"))) {
+    if (afterTweet) { part = part.replace(/^[ \t]*\n/, ""); afterTweet = false; }   // 枠の下に空行を作らない
     if (!part) continue;
     const url = part.match(/^(https?:\/\/[\u0021-\u007E]+?)([)）.,]*)$/);
     if (url) {
+      const tw = url[1].match(TWEET_RE);
+      if (tw) { frag.append(tweetEl(url[1], tw[1])); if (url[2]) frag.append(document.createTextNode(url[2])); afterTweet = !url[2]; continue; }
       const a = document.createElement("a"); a.className = "mlink"; a.href = url[1]; a.target = "_blank"; a.rel = "noopener"; a.textContent = url[1];
       a.onclick = e => e.stopPropagation();
       frag.append(a); if (url[2]) frag.append(document.createTextNode(url[2])); continue;
@@ -1225,17 +1254,25 @@ function assistBar(getEl){
 const MEMO_SLOTS = [["ore", "俺メモ"], ["yayo", "やよメモ"]];
 const memoText = (n, slot) => (slot === "ore" ? n.memo : n.moveNotes[YAYO_KEY]) || "";
 function renderMemo(p){
-  const n = N(), wrap = document.createElement("div"); wrap.className = "memos";
+  const wrap = document.createElement("div"); wrap.className = "memos";
   for (const [slot, name] of MEMO_SLOTS) { const col = document.createElement("section"); col.className = "memocol"; wrap.append(col); renderMemoCol(col, cur, slot, name); }
-  const h = document.createElement("p"); h.className = "hint";
-  const u = n.updated, who = mode === "cloud" ? whoName(n.by) : "";
-  h.textContent = (readOnly ? "見るだけです。" : "クリックすると編集できます。入力すると自動で保存し、欄の外をクリックすると表示に戻ります。")
-    + (u ? " 最終更新 " + new Date(u).toLocaleString("ja-JP",{dateStyle:"medium",timeStyle:"short"}) + (who ? "（" + who + "）" : "") : "");
+  const h = document.createElement("p"); h.className = "hint"; h.textContent = memoHint();
   p.append(wrap, h);
+}
+// 表示中のメモと中身が同じか。同じなら作り直さない（作り直すと、貼ったポストの動画が止まって読み込み直しになる）
+const memoSig = (k, slot) => JSON.stringify([k, slot, readOnly, memoText(N(k), slot)]);
+function memoUnchanged(p){
+  const cols = p.querySelectorAll(".memocol");
+  return cols.length === MEMO_SLOTS.length && MEMO_SLOTS.every(([slot], i) => (readOnly || !memoEd[slot]) && cols[i]._shown === memoSig(cur, slot));
+}
+function memoHint(){
+  const n = N(), u = n.updated, who = mode === "cloud" ? whoName(n.by) : "";
+  return (readOnly ? "見るだけです。" : "クリックすると編集できます。入力すると自動で保存し、欄の外をクリックすると表示に戻ります。X のポストの URL を貼ると、ポストが表示されます。")
+    + (u ? " 最終更新 " + new Date(u).toLocaleString("ja-JP",{dateStyle:"medium",timeStyle:"short"}) + (who ? "（" + who + "）" : "") : "");
 }
 function renderMemoCol(col, k, slot, name){
   const text = memoText(N(k), slot);
-  col.textContent = "";
+  col.textContent = ""; col._shown = readOnly || !memoEd[slot] ? memoSig(k, slot) : null;
   const t = document.createElement("h3"); t.className = "memottl"; t.textContent = name; col.append(t);
   if (readOnly || !memoEd[slot]) {
     const v = document.createElement("div"); v.className = "memoview"; v.id = "memoview-" + slot + "-" + k;
